@@ -1,1 +1,13 @@
 implementation_plan.md
+.env
+.env.*
+!.env.example
+*.key
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+.DS_Store
