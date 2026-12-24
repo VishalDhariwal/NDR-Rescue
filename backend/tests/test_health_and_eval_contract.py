@@ -37,7 +37,7 @@ def test_eval_routes_mounted_when_enabled(monkeypatch) -> None:
     client = TestClient(app)
     resp = client.post(
         "/api/eval/conversations",
-        json={"awb": "AWB123", "tms_api_key": "key123"},
+        json={},
     )
-    assert resp.status_code == 501
+    assert resp.status_code == 422
     get_settings.cache_clear()

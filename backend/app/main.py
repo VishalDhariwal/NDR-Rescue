@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.eval import router as eval_router
 from app.api.health import router as health_router
+from app.api.ops import router as ops_router
 from app.config import get_settings
 
 
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    app.include_router(ops_router)
     if settings.enable_eval_api:
         app.include_router(eval_router)
 
