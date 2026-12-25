@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts"],"version":"5.7.3"}
+{"root":["./src/app.tsx","./src/api.ts","./src/formatters.ts","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/brandsview.tsx","./src/components/chatworkspace.tsx","./src/components/header.tsx","./src/components/metricsstrip.tsx","./src/components/shipmentinbox.tsx","./src/components/timelinedrawer.tsx"],"version":"5.7.3"}
