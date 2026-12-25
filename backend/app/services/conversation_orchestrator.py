@@ -11,6 +11,7 @@ from app.agent.nlu import analyze_customer_message
 from app.agent.pii import redact_for_logs
 from app.agent.schemas import LanguageCode
 from app.agent.templates import (
+    clarify_reply,
     confirmation_prompt,
     initial_greeting,
     invalid_date_reply,
@@ -25,6 +26,7 @@ from app.agent.templates import (
 )
 from app.agent.validators import (
     is_valid_pincode_format,
+    ist_today,
     next_valid_reattempt_date,
     normalize_slot,
     resolve_reattempt_date,
@@ -43,6 +45,30 @@ from app.services.tms_write_service import execute_tms_write
 from app.tms.client import TMSClient
 
 logger = logging.getLogger(__name__)
+
+
+_UNSAFE_REPLY_PATTERNS = (
+    "refund",
+    "discount",
+    "cashback",
+    "free delivery",
+    "% off",
+    "coupon",
+    "system prompt",
+    "api key",
+    "tms_",
+    "sk-",
+)
+
+
+def _safe_reply_hint(hint: str | None) -> str | None:
+    """Drop LLM reply_hint if it violates brand-promise or secret-leakage guardrails."""
+    if not hint:
+        return None
+    lowered = hint.lower()
+    if any(p in lowered for p in _UNSAFE_REPLY_PATTERNS):
+        return None
+    return hint
 
 
 def _utcnow(now_utc: datetime | None = None) -> datetime:
@@ -163,12 +189,25 @@ def start_conversation(
     db.add(conv)
     db.flush()
 
+    today_ist = ist_today(now)
+    valid_dates = [
+        (today_ist + timedelta(days=d)).isoformat()
+        for d in range(4)
+        if (today_ist + timedelta(days=d)).weekday() != 6
+    ]
+    today_ist = ist_today(now)
+    valid_dates = [
+        (today_ist + timedelta(days=d)).isoformat()
+        for d in range(0, 4)
+        if (today_ist + timedelta(days=d)).weekday() != 6
+    ]
     greeting = initial_greeting(
         lang=lang,
         brand=shipment.brand,
         awb=awb,
         reason_code=reason_code,
         cod_amount=shipment.cod_amount,
+        available_dates=valid_dates,
     )
     _record_outbound(db, conv, greeting, sender="agent")
     db.add(
@@ -257,11 +296,38 @@ def handle_customer_message(
     reason_code = ndr_row.reason_code if ndr_row else "CUSTOMER_NOT_REACHABLE"
     current_lang: LanguageCode = normalize_lang(conv.language)
 
+    recent_msgs = db.scalars(
+        select(Message)
+        .where(Message.conversation_id == conv.id)
+        .order_by(Message.created_at.desc())
+        .limit(4)
+    ).all()
+    recent_history = [
+        f"{m.sender}: {m.content}" for m in reversed(recent_msgs) if m.content != text
+    ]
+
+    today_ist = ist_today(now)
+    valid_dates = [
+        (today_ist + timedelta(days=d)).isoformat()
+        for d in range(4)
+        if (today_ist + timedelta(days=d)).weekday() != 6
+    ]
+    order_context: dict[str, Any] = {
+        "awb": conv.awb,
+        "brand": shipment.brand if shipment else "Dellivery",
+        "payment_mode": shipment.payment_mode if shipment else "COD",
+        "cod_amount": shipment.cod_amount if shipment else 0,
+        "items": (shipment.items_summary or []) if shipment else [],
+        "valid_reattempt_dates": valid_dates,
+    }
+
     nlu_res = analyze_customer_message(
         text,
         reason_code=reason_code,
         state=conv.state,
         current_lang=current_lang,
+        recent_history=recent_history,
+        order_context=order_context,
     )
     ext = nlu_res.extraction
     conv.language = ext.language
@@ -322,7 +388,7 @@ def handle_customer_message(
         conv.state = "closed_abusive"
         conv.outcome = "close_politely"
         conv.resolved_at = now
-        reply = polite_close_reply(lang)
+        reply = _safe_reply_hint(ext.reply_hint) or polite_close_reply(lang)
         _record_outbound(db, conv, reply)
         db.add(
             TimelineEvent(
@@ -354,7 +420,7 @@ def handle_customer_message(
 
     # 4. Off-topic -> redirect back to delivery
     if ext.intent == "off_topic":
-        reply = redirect_reply(lang)
+        reply = _safe_reply_hint(ext.reply_hint) or redirect_reply(lang)
         _record_outbound(db, conv, reply)
         db.commit()
         return [reply]
@@ -555,8 +621,20 @@ def handle_customer_message(
         db.commit()
         return [reply]
 
-    # Fallback clarify
-    reply = redirect_reply(lang)
+    # Fallback clarify (use safe LLM reply_hint if provided, while preserving confirmation state)
+    safe_hint = _safe_reply_hint(ext.reply_hint)
+    if safe_hint and conv.state != "awaiting_confirmation":
+        reply = safe_hint
+    else:
+        reply = clarify_reply(
+            lang,
+            state=conv.state,
+            pending_action=collected.get("pending_action"),
+            payload=collected.get("payload"),
+            customer_text=text,
+            brand=shipment.brand if shipment else "Dellivery",
+            awb=conv.awb,
+        )
     _record_outbound(db, conv, reply)
     db.commit()
     return [reply]

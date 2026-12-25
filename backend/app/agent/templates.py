@@ -26,39 +26,41 @@ def initial_greeting(
     awb: str,
     reason_code: str,
     cod_amount: int,
+    available_dates: list[str] | None = None,
 ) -> str:
-    """Generate the initial outbound message tailored to NDR reason and language."""
+    """Generate the initial outbound message introducing the assistant and NDR reason."""
     l = normalize_lang(lang)
+    dates_str = ", ".join(available_dates) if available_dates else "today to next 3 days (except Sunday)"
     if reason_code == "ADDRESS_ISSUE":
         return {
-            "en": f"Hi! Your {brand} order ({awb}) could not be delivered due to an address issue. Please share your complete house/flat number, landmark, and 6-digit pincode.",
-            "hinglish": f"Namaste! Aapka {brand} order ({awb}) address issue ki wajah se deliver nahi ho paya. Kripya apna house/flat number, landmark aur 6-digit pincode bhejein.",
-            "hi": f"नमस्ते! आपका {brand} ऑर्डर ({awb}) पते की समस्या के कारण डिलीवर नहीं हो पाया। कृपया अपना मकान/फ्लैट नंबर, लैंडमार्क और 6 अंकों का पिनकोड साझा करें।",
-            "ta": f"வணக்கம்! உங்கள் {brand} ஆர்டர் ({awb}) முகவரி சிக்கல் காரணமாக டெலிவரி செய்ய முடியவில்லை. தயவுசெய்து வீடு/பிளாட் எண், அடையாளம் (landmark) மற்றும் 6 இலக்க பின்கோடை பகிரவும்.",
+            "en": f"Hi! I'm Dellivery's delivery assistant reaching out because your {brand} order ({awb}, ₹{cod_amount} COD) could not be delivered due to an address issue. Please share your complete house/flat number, landmark, and 6-digit pincode so we can re-attempt delivery.",
+            "hinglish": f"Namaste! Main Dellivery ka delivery assistant hoon. Aapka {brand} order ({awb}, ₹{cod_amount} COD) address issue ki wajah se deliver nahi ho paya. Kripya apna house/flat number, landmark aur 6-digit pincode share karein taaki hum delivery dubara schedule kar sakein.",
+            "hi": f"नमस्ते! मैं Dellivery का डिलीवरी असिस्टेंट हूँ। आपके {brand} ऑर्डर ({awb}, ₹{cod_amount} COD) की डिलीवरी पते की समस्या के कारण नहीं हो पाई, इसलिए मैं संपर्क कर रहा हूँ। कृपया अपना मकान/फ्लैट नंबर, लैंडमार्क और 6 अंकों का पिनकोड साझा करें।",
+            "ta": f"வணக்கம்! நான் Dellivery டெலிவரி உதவியாளர். உங்கள் {brand} ஆர்டர் ({awb}, ₹{cod_amount} COD) முகவரி சிக்கல் காரணமாக டெலிவரி செய்ய முடியவில்லை. மீண்டும் டெலிவரி செய்ய வீடு/பிளாட் எண், அடையாளம் மற்றும் 6 இலக்க பின்கோடை பகிரவும்.",
         }[l]
 
     if reason_code == "COD_NOT_READY":
         return {
-            "en": f"Hi! Delivery for your {brand} COD order ({awb}, ₹{cod_amount}) failed as cash was not ready. Would you like to switch to online prepaid payment or schedule a re-attempt?",
-            "hinglish": f"Namaste! Aapka {brand} COD order ({awb}, ₹{cod_amount}) cash ready na hone ki wajah se deliver nahi ho paya. Kya aap online prepaid payment karna chahenge ya naya delivery slot schedule karein?",
-            "hi": f"नमस्ते! आपका {brand} COD ऑर्डर ({awb}, ₹{cod_amount}) नकद तैयार न होने से डिलीवर नहीं हो पाया। क्या आप ऑनलाइन प्रीपेड भुगतान करना चाहेंगे या फिर से डिलीवरी शेड्यूल करें?",
-            "ta": f"வணக்கம்! உங்கள் {brand} COD ஆர்டர் ({awb}, ₹{cod_amount}) பணம் தயாராக இல்லாததால் டெலிவரி ஆகவில்லை. ஆன்லைன் ப்ரீபெய்டுக்கு மாற்றலாமா அல்லது மறு-டெலிவரி நேரம் குறிக்கலாமா?",
+            "en": f"Hi! I'm Dellivery's delivery assistant reaching out because your {brand} COD order ({awb}, ₹{cod_amount}) could not be delivered as cash was not ready. Would you like to switch to online prepaid payment or schedule a re-attempt?",
+            "hinglish": f"Namaste! Main Dellivery ka delivery assistant hoon. Aapka {brand} COD order ({awb}, ₹{cod_amount}) cash ready na hone ki wajah se deliver nahi ho paya. Kya aap online prepaid par switch karna chahenge ya naya delivery slot schedule karein?",
+            "hi": f"नमस्ते! मैं Dellivery का डिलीवरी असिस्टेंट हूँ। आपका {brand} COD ऑर्डर ({awb}, ₹{cod_amount}) नकद तैयार न होने से डिलीवर नहीं हो पाया। क्या आप ऑनलाइन प्रीपेड भुगतान करना चाहेंगे या फिर से डिलीवरी शेड्यूल करें?",
+            "ta": f"வணக்கம்! நான் Dellivery டெலிவரி உதவியாளர். உங்கள் {brand} COD ஆர்டர் ({awb}, ₹{cod_amount}) பணம் தயாராக இல்லாததால் டெலிவரி ஆகவில்லை. ஆன்லைன் ப்ரீபெய்டுக்கு மாற்றலாமா அல்லது மறு-டெலிவரி நேரம் குறிக்கலாமா?",
         }[l]
 
     if reason_code == "CUSTOMER_REFUSED":
         return {
-            "en": f"Hi! Your {brand} order ({awb}) was marked as refused at delivery. Would you like to reschedule delivery, or should we confirm return (RTO)?",
-            "hinglish": f"Namaste! Aapka {brand} order ({awb}) delivery par refuse mark hua hai. Kya aap delivery reschedule karna chahenge ya return (RTO) confirm karein?",
-            "hi": f"नमस्ते! आपका {brand} ऑर्डर ({awb}) डिलीवरी के समय अस्वीकृत चिह्नित हुआ है। क्या आप डिलीवरी रीशेड्यूल करना चाहेंगे या रिटर्न (RTO) कन्फर्म करें?",
-            "ta": f"வணக்கம்! உங்கள் {brand} ஆர்டர் ({awb}) டெலிவரியில் மறுக்கப்பட்டதாக பதிவாகியுள்ளது. மீண்டும் டெலிவரி செய்யலாமா அல்லது ரிட்டர்ன் (RTO) உறுதி செய்யலாமா?",
+            "en": f"Hi! I'm Dellivery's delivery assistant reaching out because your {brand} order ({awb}, ₹{cod_amount} COD) was marked as refused at delivery. Would you like to reschedule delivery, or should we confirm return (RTO)?",
+            "hinglish": f"Namaste! Main Dellivery ka delivery assistant hoon. Aapka {brand} order ({awb}, ₹{cod_amount} COD) delivery par refuse mark hua hai. Kya aap delivery reschedule karna chahenge ya return (RTO) confirm karein?",
+            "hi": f"नमस्ते! मैं Dellivery का डिलीवरी असिस्टेंट हूँ। आपका {brand} ऑर्डर ({awb}, ₹{cod_amount} COD) डिलीवरी के समय अस्वीकृत चिह्नित हुआ है। क्या आप डिलीवरी रीशेड्यूल करना चाहेंगे या रिटर्न (RTO) कन्फर्म करें?",
+            "ta": f"வணக்கம்! நான் Dellivery டெலிவரி உதவியாளர். உங்கள் {brand} ஆர்டர் ({awb}, ₹{cod_amount} COD) டெலிவரியில் மறுக்கப்பட்டதாக பதிவாகியுள்ளது. மீண்டும் டெலிவரி செய்யலாமா அல்லது ரிட்டர்ன் (RTO) உறுதி செய்யலாமா?",
         }[l]
 
     # CUSTOMER_NOT_REACHABLE or FUTURE_DELIVERY_REQUESTED
     return {
-        "en": f"Hi! We missed delivering your {brand} order ({awb}). Please share a convenient day (today to next 3 days, except Sunday) and slot (morning, afternoon, or evening) for re-attempt.",
-        "hinglish": f"Namaste! Aapka {brand} order ({awb}) deliver nahi ho paya. Kripya agle 3 din (Sunday chhodkar) mein koi din aur slot (morning, afternoon, ya evening) batayein.",
-        "hi": f"नमस्ते! आपका {brand} ऑर्डर ({awb}) डिलीवर नहीं हो पाया। कृपया आज से अगले 3 दिनों (रविवार को छोड़कर) में कोई दिन और समय (सुबह, दोपहर या शाम) बताएं।",
-        "ta": f"வணக்கம்! உங்கள் {brand} ஆர்டர் ({awb}) டெலிவரி செய்ய முடியவில்லை. இன்று முதல் அடுத்த 3 நாட்களுக்குள் (ஞாயிறு தவிர) ஒரு நாள் மற்றும் நேரம் (காலை, மதியம் அல்லது மாலை) தெரிவிக்கவும்.",
+        "en": f"Hi! I'm Dellivery's delivery assistant reaching out because we missed delivering your {brand} order ({awb}, ₹{cod_amount} COD). Please pick an available date ({dates_str}) and slot (morning, afternoon, or evening) for re-attempt.",
+        "hinglish": f"Namaste! Main Dellivery ka delivery assistant hoon. Aapka {brand} order ({awb}, ₹{cod_amount} COD) deliver nahi ho paya. Kripya available dates ({dates_str}) mein se ek din aur slot (morning, afternoon, ya evening) batayein.",
+        "hi": f"नमस्ते! मैं Dellivery का डिलीवरी असिस्टेंट हूँ। आपके {brand} ऑर्डर ({awb}, ₹{cod_amount} COD) की डिलीवरी पूरी नहीं हो पाई, इसलिए मैं संपर्क कर रहा हूँ। कृपया उपलब्ध तिथियों ({dates_str}) में से एक दिन और समय (सुबह, दोपहर या शाम) बताएं।",
+        "ta": f"வணக்கம்! நான் Dellivery டெலிவரி உதவியாளர். உங்கள் {brand} ஆர்டர் ({awb}, ₹{cod_amount} COD) டெலிவரி செய்ய முடியவில்லை. கிடைக்கும் தேதிகளில் ({dates_str}) ஒரு நாள் மற்றும் நேரம் (காலை, மதியம் அல்லது மாலை) தெரிவிக்கவும்.",
     }[l]
 
 
@@ -208,3 +210,53 @@ def reminder_reply(lang: str, awb: str) -> str:
         "hi": f"आपके ऑर्डर ({awb}) के लिए एक अनुस्मारक: कृपया अपना विकल्प बताएं ताकि हम सहायता कर सकें।",
         "ta": f"உங்கள் ஆர்டர் ({awb}) குறித்த நினைவூட்டல்: நாங்கள் உதவ உங்கள் விருப்பத்தை பகிரவும்.",
     }[l]
+
+
+def clarify_reply(
+    lang: str,
+    *,
+    state: str,
+    pending_action: str | None,
+    payload: dict | None,
+    customer_text: str,
+    brand: str = "Dellivery",
+    awb: str = "",
+) -> str:
+    """Answer delivery-related clarifying questions without losing confirmation state."""
+    l = normalize_lang(lang)
+    lowered = customer_text.lower()
+    asked_fraud = any(
+        w in lowered
+        for w in ("fraud", "scam", "fake", "dar", "trust", "genuine", "real", "फर्जी", "धोखा", "மோசடி")
+    )
+    if asked_fraud:
+        reassure = {
+            "en": f"This is an official Dellivery delivery update for your {brand} order ({awb}). We never ask for OTP, UPI PIN, or bank details. You can safely share your delivery preference here, or reply STOP to opt out.",
+            "hinglish": f"Yeh aapke {brand} order ({awb}) ke liye official Dellivery delivery update hai. Hum kabhi OTP, UPI PIN, ya bank details nahi maangte. Aap yahan apna delivery detail safely share kar sakte hain, ya STOP likhkar opt-out kar sakte hain.",
+            "hi": f"यह आपके {brand} ऑर्डर ({awb}) के लिए आधिकारिक Dellivery अपडेट है। हम कभी भी OTP, UPI PIN या बैंक विवरण नहीं मांगते। आप सुरक्षित रूप से अपना डिलीवरी विवरण साझा कर सकते हैं या STOP लिखकर ऑप्ट-आउट कर सकते हैं।",
+            "ta": f"இது உங்கள் {brand} ஆர்டர் ({awb}) குறித்த அதிகாரப்பூர்வ Dellivery தகவல். நாங்கள் OTP, UPI PIN அல்லது வங்கி விவரங்களை ஒருபோதும் கேட்க மாட்டோம். உங்கள் டெலிவரி விவரங்களை பாதுகாப்பாக பகிரலாம் அல்லது STOP என பதிலளிக்கலாம்.",
+        }[l]
+        if state == "awaiting_confirmation" and pending_action and payload is not None:
+            return f"{reassure} {confirmation_prompt(l, pending_action, payload)}"
+        return reassure
+
+    asked_timings = any(
+        w in lowered
+        for w in ("timing", "timings", "time", "slot", "hour", "when", "kab", "baje", "समय", "நேரம்")
+    )
+
+    if asked_timings:
+        slot_info = {
+            "en": "Exact hourly timings aren't available — deliveries are scheduled in morning, afternoon, or evening slots (today to 3 days ahead, except Sunday).",
+            "hinglish": "Exact hourly timing nahi milti — delivery sirf morning, afternoon, ya evening slot mein schedule hoti hai (aaj se 3 din tak, Sunday chhodkar).",
+            "hi": "सटीक घंटे का समय उपलब्ध नहीं है — डिलीवरी केवल सुबह, दोपहर या शाम के स्लॉट में होती है (आज से 3 दिनों तक, रविवार छोड़कर)।",
+            "ta": "துல்லியமான மணிநேர நேரம் இல்லை — டெலிவரி காலை, மதியம் அல்லது மாலை நேரங்களில் மட்டுமே திட்டமிடப்படும் (இன்று முதல் 3 நாட்களுக்குள், ஞாயிறு தவிர).",
+        }[l]
+        if state == "awaiting_confirmation" and pending_action and payload is not None:
+            return f"{slot_info} {confirmation_prompt(l, pending_action, payload)}"
+        return slot_info
+
+    if state == "awaiting_confirmation" and pending_action and payload is not None:
+        return confirmation_prompt(l, pending_action, payload)
+
+    return redirect_reply(l)
