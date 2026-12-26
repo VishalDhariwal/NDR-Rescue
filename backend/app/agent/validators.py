@@ -30,11 +30,7 @@ def resolve_reattempt_date(
     today = ist_today(now_utc)
     target: date | None = None
 
-    if day_offset is not None:
-        if day_offset < 0 or day_offset > 3:
-            return False, None, "date_out_of_range"
-        target = today + timedelta(days=day_offset)
-    elif date_str:
+    if date_str:
         try:
             target = date.fromisoformat(date_str)
         except ValueError:
@@ -42,6 +38,10 @@ def resolve_reattempt_date(
         delta = (target - today).days
         if delta < 0 or delta > 3:
             return False, None, "date_out_of_range"
+    elif day_offset is not None:
+        if day_offset < 0 or day_offset > 3:
+            return False, None, "date_out_of_range"
+        target = today + timedelta(days=day_offset)
     else:
         return False, None, "missing_date"
 

@@ -85,7 +85,7 @@ For cloud deployment (e.g., **Supabase** free Postgres + **Render** via [render.
 
 ## Verification & Test Log
 
-- **Backend unit & integration tests:** `cd backend && .venv/bin/pytest -v` → **29 passed**
+- **Backend unit & integration tests:** `cd backend && .venv/bin/pytest -v` → **30 passed**
 - **Live-LLM 300-conversation eval (`gpt-4o-mini`):** `cd backend && .venv/bin/python eval_harness.py` → **`294/300` (`98.0%`)**, total cost `₹10.9651`, **`₹0.0619` per rescued shipment** (budget `≤ ₹10/rescue`):
   - `address_update`: `55/55` (all 11 `must_reject_pincode` cases caught)
   - `prepaid`: `31/31` | `rto`: `26/26` | `no_reply`: `21/21`

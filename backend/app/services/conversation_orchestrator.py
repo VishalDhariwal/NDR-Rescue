@@ -628,10 +628,30 @@ def handle_customer_message(
                 db.commit()
                 return [reply]
 
-        if ext.day_offset is not None:
-            collected["day_offset"] = ext.day_offset
+        slot_only_tokens = {
+            "morning",
+            "afternoon",
+            "evening",
+            "subah",
+            "dopahar",
+            "dophr",
+            "shaam",
+            "सुबह",
+            "दोपहर",
+            "शाम",
+            "காலை",
+            "மதியம்",
+            "மாலை",
+        }
+        cleaned_turn = text.strip().lower().strip(".,!? ")
+        is_slot_only = cleaned_turn in slot_only_tokens
+
         if ext.date_str:
             collected["date_str"] = ext.date_str
+            collected.pop("day_offset", None)
+        elif ext.day_offset is not None and not (is_slot_only and collected.get("date_str")):
+            collected["day_offset"] = ext.day_offset
+            collected.pop("date_str", None)
         norm_slot = normalize_slot(ext.slot)
         if norm_slot:
             collected["slot"] = norm_slot
@@ -641,6 +661,10 @@ def handle_customer_message(
             date_str=collected.get("date_str"),
             now_utc=now,
         )
+        if is_valid_dt and resolved_dt:
+            # Canonicalize to exact ISO date so future turns cannot drift via day_offset
+            collected["date_str"] = resolved_dt
+            collected.pop("day_offset", None)
         if not is_valid_dt:
             if err_reason in ("sunday_not_allowed", "date_out_of_range"):
                 rejected_dates: list[str] = list(collected.get("rejected_dates") or [])

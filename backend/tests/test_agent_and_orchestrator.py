@@ -635,3 +635,54 @@ def test_multiple_clear_questions_do_not_escalate_to_human(monkeypatch) -> None:
     assert conv.state == "awaiting_customer"
     assert conv.owner == "agent"
     assert conv.clarify_count == 0
+
+
+def test_slot_only_reply_does_not_overwrite_chosen_date(monkeypatch) -> None:
+    from app.agent.nlu import NLUResult
+    from app.agent.schemas import NLUExtraction
+
+    now = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)  # Saturday IST
+    writes: list[tuple[str, dict]] = []
+    db = make_db()
+    tms = make_mock_tms(awb="AWB17", writes_log=writes)
+    conv = start_conversation(db, tms, "k1", awb="AWB17", now_utc=now)
+
+    def fake_nlu(text: str, **kwargs) -> NLUResult:
+        if "29 dec" in text.lower():
+            return NLUResult(
+                extraction=NLUExtraction(
+                    language="en",
+                    intent="reattempt",
+                    confidence=0.95,
+                    date_str="2026-12-29",
+                )
+            )
+        if text.lower() == "evening":
+            # Simulate LLM mistakenly sending a stale day_offset=2 on a slot-only turn
+            return NLUResult(
+                extraction=NLUExtraction(
+                    language="en",
+                    intent="reattempt",
+                    confidence=0.95,
+                    day_offset=2,
+                    slot="evening",
+                )
+            )
+        return NLUResult(
+            extraction=NLUExtraction(language="en", intent="confirm_yes", confidence=0.99)
+        )
+
+    monkeypatch.setattr("app.services.conversation_orchestrator.analyze_customer_message", fake_nlu)
+
+    r1 = handle_customer_message(
+        db, tms, conversation_id=conv.id, text="29 dec works for me", now_utc=now
+    )
+    assert "2026-12-29" in r1[0]
+
+    r2 = handle_customer_message(db, tms, conversation_id=conv.id, text="evening", now_utc=now)
+    assert "2026-12-29" in r2[0] and "evening" in r2[0]
+
+    handle_customer_message(db, tms, conversation_id=conv.id, text="yes", now_utc=now)
+    assert len(writes) == 1
+    assert writes[0][1]["date"] == "2026-12-29"
+    assert writes[0][1]["slot"] == "evening"

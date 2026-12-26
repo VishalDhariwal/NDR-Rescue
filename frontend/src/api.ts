@@ -19,15 +19,27 @@ export function fetchMetrics(): Promise<OpsMetrics> {
 }
 
 export function fetchShipments(params: {
+  bucket?: "open" | "resolved";
   reason_code?: string;
   brand?: string;
   conv_state?: string;
   owner?: string;
   search?: string;
-}): Promise<{ items: ShipmentListItem[]; count: number }> {
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  items: ShipmentListItem[];
+  count: number;
+  total: number;
+  open_total: number;
+  resolved_total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+}> {
   const qs = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
-    if (v) qs.set(k, v);
+    if (v !== undefined && v !== "") qs.set(k, String(v));
   });
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/ops/shipments${suffix}`);

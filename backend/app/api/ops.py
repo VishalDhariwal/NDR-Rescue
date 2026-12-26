@@ -95,8 +95,12 @@ def get_ops_metrics(db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
+_RESOLVED_STATES = {"resolved", "opted_out", "closed_abusive", "closed_refused"}
+
+
 @router.get("/ops/shipments")
 def list_shipments(
+    bucket: str | None = Query(default=None),
     reason_code: str | None = Query(default=None),
     brand: str | None = Query(default=None),
     tms_status: str | None = Query(default=None),
@@ -104,9 +108,10 @@ def list_shipments(
     owner: str | None = Query(default=None),
     search: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List shipments with latest NDR and conversation summary for the Ops Console."""
+    """List shipments with latest NDR and conversation summary (3 bulk queries, zero N+1)."""
     stmt = select(Shipment).order_by(Shipment.updated_at.desc())
     if brand:
         stmt = stmt.where(Shipment.brand == brand)
@@ -115,17 +120,43 @@ def list_shipments(
     if search:
         stmt = stmt.where(Shipment.awb.ilike(f"%{search.strip()}%"))
 
-    rows = db.scalars(stmt.limit(limit)).all()
-    items: list[dict[str, Any]] = []
+    rows = db.scalars(stmt).all()
+    if not rows:
+        return {
+            "items": [],
+            "count": 0,
+            "total": 0,
+            "open_total": 0,
+            "resolved_total": 0,
+            "offset": offset,
+            "limit": limit,
+            "has_more": False,
+        }
+
+    awbs = [s.awb for s in rows]
+    # Bulk fetch latest NDR event and latest conversation per AWB (avoids N+1 queries)
+    ndr_by_awb: dict[str, NDREvent] = {}
+    for ndr_row in db.scalars(
+        select(NDREvent)
+        .where(NDREvent.awb.in_(awbs))
+        .order_by(NDREvent.created_at.asc())
+    ).all():
+        ndr_by_awb[ndr_row.awb] = ndr_row
+
+    conv_by_awb: dict[str, Conversation] = {}
+    for conv_row in db.scalars(
+        select(Conversation)
+        .where(Conversation.awb.in_(awbs))
+        .order_by(Conversation.created_at.asc())
+    ).all():
+        conv_by_awb[conv_row.awb] = conv_row
+
+    matched: list[dict[str, Any]] = []
+    open_total = 0
+    resolved_total = 0
     for s in rows:
-        ndr = db.scalar(
-            select(NDREvent).where(NDREvent.awb == s.awb).order_by(NDREvent.created_at.desc())
-        )
-        conv = db.scalar(
-            select(Conversation)
-            .where(Conversation.awb == s.awb)
-            .order_by(Conversation.created_at.desc())
-        )
+        ndr = ndr_by_awb.get(s.awb)
+        conv = conv_by_awb.get(s.awb)
         if reason_code and (ndr is None or ndr.reason_code != reason_code):
             continue
         if conv_state and (conv is None or conv.state != conv_state):
@@ -133,7 +164,18 @@ def list_shipments(
         if owner and (conv is None or conv.owner != owner):
             continue
 
-        items.append(
+        is_resolved = conv is not None and conv.state in _RESOLVED_STATES
+        if is_resolved:
+            resolved_total += 1
+        else:
+            open_total += 1
+
+        if bucket == "open" and is_resolved:
+            continue
+        if bucket == "resolved" and not is_resolved:
+            continue
+
+        matched.append(
             {
                 "awb": s.awb,
                 "brand": s.brand,
@@ -160,7 +202,18 @@ def list_shipments(
                 ),
             }
         )
-    return {"items": items, "count": len(items)}
+    total = len(matched)
+    page_items = matched[offset : offset + limit]
+    return {
+        "items": page_items,
+        "count": len(page_items),
+        "total": total,
+        "open_total": open_total,
+        "resolved_total": resolved_total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(page_items)) < total,
+    }
 
 
 @router.get("/ops/shipments/{awb}")

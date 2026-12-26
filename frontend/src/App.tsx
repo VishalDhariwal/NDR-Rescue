@@ -22,7 +22,15 @@ import type { BrandConfigItem, OpsMetrics, ShipmentDetail, ShipmentListItem } fr
 export default function App() {
   const [tab, setTab] = useState<"inbox" | "brands">("inbox");
   const [metrics, setMetrics] = useState<OpsMetrics | null>(null);
+  const PAGE_SIZE = 100;
   const [shipments, setShipments] = useState<ShipmentListItem[]>([]);
+  const [bucket, setBucket] = useState<"open" | "resolved">("open");
+  const [openTotal, setOpenTotal] = useState(0);
+  const [resolvedTotal, setResolvedTotal] = useState(0);
+  const [loadingList, setLoadingList] = useState(true);
+  const [totalShipments, setTotalShipments] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [selectedAwb, setSelectedAwb] = useState<string | null>(null);
   const [detail, setDetail] = useState<ShipmentDetail | null>(null);
   const [brands, setBrands] = useState<BrandConfigItem[]>([]);
@@ -38,18 +46,26 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadingList(true);
     try {
       const [m, s] = await Promise.all([
         fetchMetrics(),
         fetchShipments({
+          bucket,
           reason_code: reasonFilter || undefined,
           conv_state: stateFilter || undefined,
           owner: ownerFilter || undefined,
           search: search || undefined,
+          limit: PAGE_SIZE,
+          offset,
         }),
       ]);
       setMetrics(m);
       setShipments(s.items);
+      setTotalShipments(s.total);
+      setOpenTotal(s.open_total);
+      setResolvedTotal(s.resolved_total);
+      setHasMore(s.has_more);
       if (selectedAwb) {
         const d = await fetchShipmentDetail(selectedAwb);
         setDetail(d);
@@ -57,8 +73,10 @@ export default function App() {
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load data");
+    } finally {
+      setLoadingList(false);
     }
-  }, [reasonFilter, stateFilter, ownerFilter, search, selectedAwb]);
+  }, [bucket, reasonFilter, stateFilter, ownerFilter, search, selectedAwb, offset]);
 
   useEffect(() => {
     void loadData();
@@ -190,16 +208,42 @@ export default function App() {
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <ShipmentInbox
             shipments={shipments}
+            loading={loadingList}
+            bucket={bucket}
+            openTotal={openTotal}
+            resolvedTotal={resolvedTotal}
+            onBucketChange={(b) => {
+              setOffset(0);
+              setBucket(b);
+            }}
+            total={totalShipments}
+            offset={offset}
+            pageSize={PAGE_SIZE}
+            hasMore={hasMore}
+            onPrevPage={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+            onNextPage={() => setOffset((o) => o + PAGE_SIZE)}
             selectedAwb={selectedAwb}
             onSelect={handleSelectAwb}
             search={search}
-            onSearchChange={setSearch}
+            onSearchChange={(v) => {
+              setOffset(0);
+              setSearch(v);
+            }}
             reasonFilter={reasonFilter}
-            onReasonChange={setReasonFilter}
+            onReasonChange={(v) => {
+              setOffset(0);
+              setReasonFilter(v);
+            }}
             stateFilter={stateFilter}
-            onStateChange={setStateFilter}
+            onStateChange={(v) => {
+              setOffset(0);
+              setStateFilter(v);
+            }}
             ownerFilter={ownerFilter}
-            onOwnerChange={setOwnerFilter}
+            onOwnerChange={(v) => {
+              setOffset(0);
+              setOwnerFilter(v);
+            }}
           />
 
           <ChatWorkspace
