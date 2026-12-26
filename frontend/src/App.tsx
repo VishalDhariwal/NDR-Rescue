@@ -218,6 +218,7 @@ export default function App() {
             <TimelineDrawer
               timeline={detail.timeline}
               operations={detail.operations}
+              contextSummary={detail.conversation?.context_summary}
               onClose={() => setTimelineOpen(false)}
             />
           )}

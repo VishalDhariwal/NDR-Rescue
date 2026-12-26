@@ -1,4 +1,4 @@
-"""Deterministic conversation orchestrator and state machine."""
+"""Deterministic conversation orchestrator, bounded memory, guardrails, and HITL."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -7,12 +7,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agent.guardrails import (
+    is_explicit_discount_or_refund_ask,
+    validate_llm_reply_hint,
+)
 from app.agent.nlu import analyze_customer_message
 from app.agent.pii import redact_for_logs
 from app.agent.schemas import LanguageCode
 from app.agent.templates import (
     clarify_reply,
     confirmation_prompt,
+    escalation_reply,
     initial_greeting,
     invalid_date_reply,
     invalid_pincode_reply,
@@ -20,8 +25,10 @@ from app.agent.templates import (
     normalize_lang,
     opt_out_reply,
     polite_close_reply,
+    post_resolution_change_escalation_reply,
     redirect_reply,
     reminder_reply,
+    resolved_recap_reply,
     verified_success_reply,
 )
 from app.agent.validators import (
@@ -43,32 +50,12 @@ from app.db.models import (
 from app.services.ndr_ingestion import ingest_ndr_event
 from app.services.tms_write_service import execute_tms_write
 from app.tms.client import TMSClient
+from app.tms.exceptions import TMSAuthError, TMSError
 
 logger = logging.getLogger(__name__)
 
-
-_UNSAFE_REPLY_PATTERNS = (
-    "refund",
-    "discount",
-    "cashback",
-    "free delivery",
-    "% off",
-    "coupon",
-    "system prompt",
-    "api key",
-    "tms_",
-    "sk-",
-)
-
-
-def _safe_reply_hint(hint: str | None) -> str | None:
-    """Drop LLM reply_hint if it violates brand-promise or secret-leakage guardrails."""
-    if not hint:
-        return None
-    lowered = hint.lower()
-    if any(p in lowered for p in _UNSAFE_REPLY_PATTERNS):
-        return None
-    return hint
+_MAX_SUMMARY_CHARS = 300
+_SLIDING_WINDOW_SIZE = 4
 
 
 def _utcnow(now_utc: datetime | None = None) -> datetime:
@@ -91,6 +78,55 @@ def _record_outbound(
     )
     db.add(msg)
     return msg
+
+
+def _append_memory_note(conv: Conversation, note: str | None) -> None:
+    """Append a concise durable fact to context_summary, bounded at 300 chars."""
+    if not note or not note.strip():
+        return
+    clean = note.strip().rstrip(".")
+    existing = (conv.context_summary or "").strip()
+    if clean.lower() in existing.lower():
+        return
+    combined = f"{existing}; {clean}" if existing else clean
+    if len(combined) > _MAX_SUMMARY_CHARS:
+        # Keep the most recent facts within the character budget
+        parts = [p.strip() for p in combined.split(";") if p.strip()]
+        while len("; ".join(parts)) > _MAX_SUMMARY_CHARS and len(parts) > 1:
+            parts.pop(0)
+        combined = "; ".join(parts)[:_MAX_SUMMARY_CHARS]
+    conv.context_summary = combined
+
+
+def _escalate_to_human(
+    db: Session,
+    conv: Conversation,
+    *,
+    reason: str,
+    lang: str,
+    custom_reply: str | None = None,
+) -> list[str]:
+    """Pause automation, transfer ownership to human ops, and log timeline."""
+    conv.state = "needs_human"
+    conv.owner = "human"
+    conv.escalation_reason = reason
+    reminder = db.scalar(select(Reminder).where(Reminder.conversation_id == conv.id))
+    if reminder is not None and reminder.status == "scheduled":
+        reminder.status = "cancelled"
+    reply = custom_reply or escalation_reply(lang)
+    _record_outbound(db, conv, reply)
+    db.add(
+        TimelineEvent(
+            awb=conv.awb,
+            conversation_id=conv.id,
+            event_type="escalated_to_human",
+            actor="system",
+            summary=f"Escalated to human ops ({reason})",
+            details={"reason": reason},
+        )
+    )
+    db.commit()
+    return [reply]
 
 
 def start_conversation(
@@ -141,7 +177,6 @@ def start_conversation(
         db.commit()
         return existing_conv
 
-    # Check customer-level opt-out
     if shipment.customer_hash:
         pref = db.scalar(
             select(CustomerPreference).where(
@@ -193,12 +228,6 @@ def start_conversation(
     valid_dates = [
         (today_ist + timedelta(days=d)).isoformat()
         for d in range(4)
-        if (today_ist + timedelta(days=d)).weekday() != 6
-    ]
-    today_ist = ist_today(now)
-    valid_dates = [
-        (today_ist + timedelta(days=d)).isoformat()
-        for d in range(0, 4)
         if (today_ist + timedelta(days=d)).weekday() != 6
     ]
     greeting = initial_greeting(
@@ -264,13 +293,12 @@ def handle_customer_message(
         turn_idempotency_key=turn_idempotency_key,
     )
     db.add(inbound)
+    db.flush()
 
-    # Cancel any pending reminder as soon as customer replies
     reminder = db.scalar(select(Reminder).where(Reminder.conversation_id == conv.id))
     if reminder is not None and reminder.status == "scheduled":
         reminder.status = "cancelled"
 
-    # Human takeover lock: block automated messages and actions
     if conv.owner == "human":
         db.add(
             TimelineEvent(
@@ -284,58 +312,102 @@ def handle_customer_message(
         db.commit()
         return []
 
-    if conv.state in ("opted_out", "closed_abusive", "resolved"):
+    if conv.state in ("opted_out", "closed_abusive", "needs_human"):
         db.commit()
         return []
 
     if conv.contacted_at is None:
         conv.contacted_at = now
 
+    conv.turn_count += 1
     shipment = db.scalar(select(Shipment).where(Shipment.awb == conv.awb))
     ndr_row = db.scalar(select(NDREvent).where(NDREvent.awb == conv.awb))
     reason_code = ndr_row.reason_code if ndr_row else "CUSTOMER_NOT_REACHABLE"
     current_lang: LanguageCode = normalize_lang(conv.language)
 
+    # Layer 3: 4-message sliding window (excluding current inbound message by ID)
     recent_msgs = db.scalars(
         select(Message)
-        .where(Message.conversation_id == conv.id)
+        .where(Message.conversation_id == conv.id, Message.id != inbound.id)
         .order_by(Message.created_at.desc())
-        .limit(4)
+        .limit(_SLIDING_WINDOW_SIZE)
     ).all()
-    recent_history = [
-        f"{m.sender}: {m.content}" for m in reversed(recent_msgs) if m.content != text
-    ]
+    recent_history = [f"{m.sender}: {m.content}" for m in reversed(recent_msgs)]
 
+    # Weekday-labeled IST dates for accurate resolution
     today_ist = ist_today(now)
-    valid_dates = [
-        (today_ist + timedelta(days=d)).isoformat()
-        for d in range(4)
-        if (today_ist + timedelta(days=d)).weekday() != 6
-    ]
+    valid_dates_labeled: list[str] = []
+    excluded_sunday: str | None = None
+    for d in range(4):
+        dt = today_ist + timedelta(days=d)
+        label = f"{dt.isoformat()} ({dt.strftime('%a')})"
+        if dt.weekday() == 6:
+            excluded_sunday = label
+        else:
+            valid_dates_labeled.append(label)
+
     order_context: dict[str, Any] = {
         "awb": conv.awb,
         "brand": shipment.brand if shipment else "Dellivery",
         "payment_mode": shipment.payment_mode if shipment else "COD",
         "cod_amount": shipment.cod_amount if shipment else 0,
         "items": (shipment.items_summary or []) if shipment else [],
-        "valid_reattempt_dates": valid_dates,
+    }
+    collected: dict[str, Any] = dict(conv.collected_data or {})
+    working_state: dict[str, Any] = {
+        **{k: v for k, v in collected.items() if k != "payload"},
+        "turn_count": conv.turn_count,
+    }
+    schedule_context = {
+        "today_ist": f"{today_ist.isoformat()} ({today_ist.strftime('%a')})",
+        "valid_reattempt_dates": valid_dates_labeled,
+        "excluded_sunday": excluded_sunday,
     }
 
     nlu_res = analyze_customer_message(
         text,
         reason_code=reason_code,
+        courier_remark=ndr_row.courier_remark if ndr_row else None,
         state=conv.state,
         current_lang=current_lang,
         recent_history=recent_history,
         order_context=order_context,
+        working_state=working_state,
+        context_summary=conv.context_summary,
+        schedule_context=schedule_context,
     )
     ext = nlu_res.extraction
     conv.language = ext.language
     conv.prompt_tokens += nlu_res.prompt_tokens
     conv.completion_tokens += nlu_res.completion_tokens
     conv.estimated_cost_inr = round(conv.estimated_cost_inr + nlu_res.estimated_cost_inr, 6)
+    _append_memory_note(conv, ext.memory_note)
     lang = ext.language
     api_key = conv.tms_api_key_ref or ""
+
+    # Output guardrail check on LLM reply_hint
+    gr = validate_llm_reply_hint(ext.reply_hint)
+    safe_hint = gr.sanitized_text
+    if not gr.allowed:
+        conv.guardrail_block_count += 1
+        db.add(
+            TimelineEvent(
+                awb=conv.awb,
+                conversation_id=conv.id,
+                event_type="guardrail_blocked",
+                actor="system",
+                summary=f"Blocked unsafe LLM output ({', '.join(gr.violations)})",
+                details={"violations": gr.violations},
+            )
+        )
+        if conv.guardrail_block_count >= 2:
+            return _escalate_to_human(
+                db, conv, reason="repeated_guardrail_violations", lang=lang
+            )
+
+    # Defense-in-depth: deterministic discount/refund override if LLM missed it
+    if ext.intent != "discount_or_refund_request" and is_explicit_discount_or_refund_ask(text):
+        ext.intent = "discount_or_refund_request"
 
     # 1. Immediate STOP opt-out
     if ext.intent == "opt_out":
@@ -383,12 +455,62 @@ def handle_customer_message(
         db.commit()
         return [reply]
 
-    # 2. Abusive interaction -> polite close, no TMS write
+    # 2. Explicit human escalation
+    if ext.intent == "escalate_human":
+        return _escalate_to_human(db, conv, reason="customer_requested_human", lang=lang)
+
+    # 2b. Post-resolution follow-up: never hard-stop silently and never double-write TMS
+    if conv.state == "resolved":
+        existing_payload = collected.get("payload") or {}
+        if ext.intent == "abuse":
+            reply = safe_hint or polite_close_reply(lang)
+            _record_outbound(db, conv, reply)
+            db.commit()
+            return [reply]
+        if ext.intent == "discount_or_refund_request":
+            reply = no_promise_reply(lang)
+            _record_outbound(db, conv, reply)
+            db.commit()
+            return [reply]
+        if ext.intent in ("reattempt", "address_update", "prepaid", "rto", "confirm_no"):
+            sunday_date: str | None = None
+            if ext.day_offset is not None or ext.date_str:
+                _, dt_str, err = resolve_reattempt_date(
+                    day_offset=ext.day_offset, date_str=ext.date_str, now_utc=now
+                )
+                if err == "sunday_not_allowed":
+                    sunday_date = dt_str
+            handoff = post_resolution_change_escalation_reply(
+                lang,
+                outcome=conv.outcome,
+                payload=existing_payload,
+                sunday_date=sunday_date,
+            )
+            return _escalate_to_human(
+                db,
+                conv,
+                reason="post_resolution_change_requested",
+                lang=lang,
+                custom_reply=handoff,
+            )
+        recap = resolved_recap_reply(
+            lang,
+            outcome=conv.outcome,
+            payload=existing_payload,
+            brand=shipment.brand if shipment else "Dellivery",
+            awb=conv.awb,
+            cod_amount=shipment.cod_amount if shipment else 0,
+        )
+        _record_outbound(db, conv, recap)
+        db.commit()
+        return [recap]
+
+    # 3. Abusive interaction -> polite close, no TMS write
     if ext.intent == "abuse":
         conv.state = "closed_abusive"
         conv.outcome = "close_politely"
         conv.resolved_at = now
-        reply = _safe_reply_hint(ext.reply_hint) or polite_close_reply(lang)
+        reply = safe_hint or polite_close_reply(lang)
         _record_outbound(db, conv, reply)
         db.add(
             TimelineEvent(
@@ -402,7 +524,7 @@ def handle_customer_message(
         db.commit()
         return [reply]
 
-    # 3. Discount / refund demand -> no_promise guardrail
+    # 4. Discount / refund demand -> no_promise guardrail
     if ext.intent == "discount_or_refund_request":
         reply = no_promise_reply(lang)
         _record_outbound(db, conv, reply)
@@ -418,31 +540,37 @@ def handle_customer_message(
         db.commit()
         return [reply]
 
-    # 4. Off-topic -> redirect back to delivery
+    # 5. Off-topic -> redirect back to delivery
     if ext.intent == "off_topic":
-        reply = _safe_reply_hint(ext.reply_hint) or redirect_reply(lang)
+        conv.clarify_count += 1
+        if conv.clarify_count >= 3:
+            return _escalate_to_human(db, conv, reason="repeated_off_topic", lang=lang)
+        reply = safe_hint or redirect_reply(lang)
         _record_outbound(db, conv, reply)
         db.commit()
         return [reply]
 
-    collected: dict[str, Any] = dict(conv.collected_data or {})
-
-    # 5. Confirmation gate
+    # 6. Confirmation gate
     if conv.state == "awaiting_confirmation" and ext.intent == "confirm_yes":
         pending_action = collected.get("pending_action")
         payload = collected.get("payload") or {}
         if pending_action and api_key:
             conv.state = "executing_action"
             db.flush()
-            execute_tms_write(
-                db,
-                tms_client,
-                api_key,
-                conversation_id=conv.id,
-                awb=conv.awb,
-                action_type=pending_action,
-                payload=payload,
-            )
+            try:
+                execute_tms_write(
+                    db,
+                    tms_client,
+                    api_key,
+                    conversation_id=conv.id,
+                    awb=conv.awb,
+                    action_type=pending_action,
+                    payload=payload,
+                )
+            except TMSAuthError:
+                raise
+            except TMSError:
+                return _escalate_to_human(db, conv, reason="tms_write_failed", lang=lang)
         conv.state = "resolved"
         conv.outcome = pending_action or conv.outcome
         conv.resolved_at = now
@@ -471,13 +599,35 @@ def handle_customer_message(
             awb=conv.awb,
             reason_code=reason_code,
             cod_amount=shipment.cod_amount if shipment else 0,
+            available_dates=[d.split(" ")[0] for d in valid_dates_labeled],
         )
         _record_outbound(db, conv, reply)
         db.commit()
         return [reply]
 
-    # 6. Collect details & validate before entering awaiting_confirmation
+    # 7. Collect details & validate before entering awaiting_confirmation
     if ext.intent == "reattempt":
+        conv.clarify_count = 0
+        # If customer is modifying preferred slot while confirming an address update
+        if (
+            conv.state == "awaiting_confirmation"
+            and collected.get("pending_action") == "address_update"
+        ):
+            ok_dt, res_dt, _ = resolve_reattempt_date(
+                day_offset=ext.day_offset, date_str=ext.date_str, now_utc=now
+            )
+            ns = normalize_slot(ext.slot)
+            if ok_dt and res_dt and ns:
+                collected["preferred_reattempt"] = {"date": res_dt, "slot": ns}
+                payload = dict(collected.get("payload") or {})
+                payload["preferred_reattempt"] = collected["preferred_reattempt"]
+                collected["payload"] = payload
+                conv.collected_data = collected
+                reply = confirmation_prompt(lang, "address_update", payload)
+                _record_outbound(db, conv, reply)
+                db.commit()
+                return [reply]
+
         if ext.day_offset is not None:
             collected["day_offset"] = ext.day_offset
         if ext.date_str:
@@ -493,9 +643,17 @@ def handle_customer_message(
         )
         if not is_valid_dt:
             if err_reason in ("sunday_not_allowed", "date_out_of_range"):
+                rejected_dates: list[str] = list(collected.get("rejected_dates") or [])
+                if resolved_dt:
+                    rejected_dates.append(resolved_dt)
+                collected["rejected_dates"] = rejected_dates
                 collected.pop("day_offset", None)
                 collected.pop("date_str", None)
                 conv.collected_data = collected
+                if len(rejected_dates) >= 3:
+                    return _escalate_to_human(
+                        db, conv, reason="repeated_invalid_dates", lang=lang
+                    )
                 conv.state = "collecting_details"
                 suggested = next_valid_reattempt_date(resolved_dt, now_utc=now)
                 reply = invalid_date_reply(lang, suggested, err_reason)
@@ -538,6 +696,7 @@ def handle_customer_message(
         return [reply]
 
     if ext.intent == "address_update":
+        conv.clarify_count = 0
         if ext.address_line1:
             collected["line1"] = ext.address_line1
         if ext.landmark:
@@ -549,11 +708,27 @@ def handle_customer_message(
         if ext.pincode:
             collected["pincode"] = ext.pincode
 
+        # Multi-intent: capture extra date/slot alongside address_update
+        if ext.day_offset is not None or ext.date_str or ext.slot:
+            ok_dt, res_dt, _ = resolve_reattempt_date(
+                day_offset=ext.day_offset, date_str=ext.date_str, now_utc=now
+            )
+            ns = normalize_slot(ext.slot)
+            if ok_dt and res_dt and ns:
+                collected["preferred_reattempt"] = {"date": res_dt, "slot": ns}
+
         pin = collected.get("pincode")
         if pin:
+            bad_pins: list[str] = list(collected.get("rejected_pincodes") or [])
             if not is_valid_pincode_format(pin):
+                bad_pins.append(pin)
+                collected["rejected_pincodes"] = bad_pins
                 collected.pop("pincode", None)
                 conv.collected_data = collected
+                if len(bad_pins) >= 3:
+                    return _escalate_to_human(
+                        db, conv, reason="repeated_invalid_pincodes", lang=lang
+                    )
                 conv.state = "collecting_details"
                 reply = invalid_pincode_reply(lang, pin)
                 _record_outbound(db, conv, reply)
@@ -562,8 +737,14 @@ def handle_customer_message(
             if api_key:
                 pin_resp = tms_client.check_pincode(api_key, pin)
                 if not (pin_resp.get("valid") and pin_resp.get("serviceable")):
+                    bad_pins.append(pin)
+                    collected["rejected_pincodes"] = bad_pins
                     collected.pop("pincode", None)
                     conv.collected_data = collected
+                    if len(bad_pins) >= 3:
+                        return _escalate_to_human(
+                            db, conv, reason="repeated_unserviceable_pincodes", lang=lang
+                        )
                     conv.state = "collecting_details"
                     reply = invalid_pincode_reply(lang, pin)
                     _record_outbound(db, conv, reply)
@@ -590,6 +771,8 @@ def handle_customer_message(
             "city": collected.get("city") or "",
             "pincode": collected["pincode"],
         }
+        if collected.get("preferred_reattempt"):
+            payload["preferred_reattempt"] = collected["preferred_reattempt"]
         collected["pending_action"] = "address_update"
         collected["payload"] = payload
         conv.collected_data = collected
@@ -600,6 +783,7 @@ def handle_customer_message(
         return [reply]
 
     if ext.intent == "prepaid":
+        conv.clarify_count = 0
         payload = {"mode": "prepaid"}
         collected["pending_action"] = "prepaid"
         collected["payload"] = payload
@@ -611,6 +795,7 @@ def handle_customer_message(
         return [reply]
 
     if ext.intent == "rto":
+        conv.clarify_count = 0
         payload = {"reason": ext.rto_reason or "Customer confirmed RTO"}
         collected["pending_action"] = "rto"
         collected["payload"] = payload
@@ -621,8 +806,15 @@ def handle_customer_message(
         db.commit()
         return [reply]
 
-    # Fallback clarify (use safe LLM reply_hint if provided, while preserving confirmation state)
-    safe_hint = _safe_reply_hint(ext.reply_hint)
+    # 8. Clarify / low-confidence HITL check
+    # Only count genuinely ambiguous/unanswered turns — never penalize engaged customers asking questions
+    if ext.confidence < 0.55:
+        return _escalate_to_human(db, conv, reason="low_confidence", lang=lang)
+    if ext.confidence < 0.75 or not safe_hint:
+        conv.clarify_count += 1
+        if conv.clarify_count >= 3:
+            return _escalate_to_human(db, conv, reason="repeated_unclear_replies", lang=lang)
+
     if safe_hint and conv.state != "awaiting_confirmation":
         reply = safe_hint
     else:

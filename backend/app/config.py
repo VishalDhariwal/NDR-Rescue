@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +42,20 @@ class Settings(BaseSettings):
         alias="CORS_ORIGINS",
     )
     secret_key: str = Field(default="change-me-in-production", alias="SECRET_KEY")
+    static_dir: str | None = Field(default=None, alias="STATIC_DIR")
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        """Ensure postgres:// or postgresql:// URLs (e.g. Supabase/Render) use psycopg v3."""
+        if not isinstance(value, str):
+            return value
+        v = value.strip()
+        if v.startswith("postgres://"):
+            return "postgresql+psycopg://" + v[len("postgres://") :]
+        if v.startswith("postgresql://"):
+            return "postgresql+psycopg://" + v[len("postgresql://") :]
+        return v
 
     @property
     def cors_origin_list(self) -> list[str]:

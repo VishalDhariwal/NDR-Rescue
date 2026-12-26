@@ -18,6 +18,8 @@ export interface ConversationSummary {
   language: string;
   owner: "agent" | "human";
   outcome: string | null;
+  escalation_reason?: string | null;
+  context_summary?: string | null;
   estimated_cost_inr: number;
 }
 

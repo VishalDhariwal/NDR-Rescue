@@ -152,6 +152,7 @@ def list_shipments(
                         "language": conv.language,
                         "owner": conv.owner,
                         "outcome": conv.outcome,
+                        "escalation_reason": conv.escalation_reason,
                         "estimated_cost_inr": conv.estimated_cost_inr,
                     }
                     if conv
@@ -224,6 +225,8 @@ def get_shipment_detail(awb: str, db: Session = Depends(get_db)) -> dict[str, An
                 "language": conv.language,
                 "owner": conv.owner,
                 "outcome": conv.outcome,
+                "escalation_reason": conv.escalation_reason,
+                "context_summary": conv.context_summary,
                 "collected_data": conv.collected_data,
                 "estimated_cost_inr": conv.estimated_cost_inr,
             }

@@ -13,8 +13,10 @@ services:
       timeout: 5s
       retries: 5
 
-  backend:
-    build: ./backend
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/ndr_rescue

@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+*.key
+*.jsonl
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/*.egg-info
+frontend/node_modules
+frontend/dist
+__pycache__
+*.py[cod]
+.DS_Store
+implementation_plan.md

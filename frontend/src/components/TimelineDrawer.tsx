@@ -5,10 +5,16 @@ import type { ActionOperationItem, TimelineItem } from "../types";
 interface TimelineDrawerProps {
   timeline: TimelineItem[];
   operations: ActionOperationItem[];
+  contextSummary?: string | null;
   onClose: () => void;
 }
 
-export function TimelineDrawer({ timeline, operations, onClose }: TimelineDrawerProps) {
+export function TimelineDrawer({
+  timeline,
+  operations,
+  contextSummary,
+  onClose,
+}: TimelineDrawerProps) {
   return (
     <aside className="flex w-full flex-col border-l border-neutral-200 bg-neutral-50/60 lg:w-80 lg:shrink-0">
       <div className="flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-3">
@@ -23,6 +29,17 @@ export function TimelineDrawer({ timeline, operations, onClose }: TimelineDrawer
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        {contextSummary && (
+          <div>
+            <h3 className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+              Memory Summary
+            </h3>
+            <p className="mt-1.5 rounded-lg border border-neutral-200 bg-white p-2.5 text-xs text-neutral-700">
+              {contextSummary}
+            </p>
+          </div>
+        )}
+
         {/* TMS Operations */}
         <div>
           <h3 className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">

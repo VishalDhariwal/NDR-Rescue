@@ -114,10 +114,18 @@ def test_eval_api_end_to_end_with_synchronous_tms_write(monkeypatch) -> None:
     assert len(body["messages"]) == 1
     assert "text" in body["messages"][0]
 
-    # Turn 1: provide slot -> asks confirmation, no write yet
+    # Turn 1: provide a non-Sunday slot -> asks confirmation, no write yet
+    from app.agent.validators import ist_today
+
+    tomorrow_is_sun = (ist_today() + timedelta(days=1)).weekday() == 6
+    slot_msg = (
+        "Please deliver day after tomorrow evening"
+        if tomorrow_is_sun
+        else "Please deliver tomorrow evening"
+    )
     m1 = client.post(
         f"/api/eval/conversations/{conv_id}/messages",
-        json={"text": "Please deliver tomorrow evening"},
+        json={"text": slot_msg},
     )
     assert m1.status_code == 200
     assert writes == []

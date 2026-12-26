@@ -80,11 +80,22 @@ def confirmation_prompt(lang: str, action_type: str, data: dict) -> str:
         line1 = data["line1"]
         lm = data.get("landmark") or "-"
         pin = data["pincode"]
+        pref = data.get("preferred_reattempt")
+        pref_note = ""
+        if isinstance(pref, dict) and pref.get("date") and pref.get("slot"):
+            ps = SLOT_LABELS[l].get(pref["slot"], pref["slot"])
+            pd = pref["date"]
+            pref_note = {
+                "en": f" (Also noted preferred slot: {pd} {ps} — let us know if you'd like to change it.)",
+                "hinglish": f" (Saath hi aapka preferred slot {pd} {ps} note kar liya hai — agar badalna ho toh batayein.)",
+                "hi": f" (साथ ही आपका पसंदीदा समय {pd} {ps} नोट किया गया है — यदि बदलना चाहें तो बताएं।)",
+                "ta": f" (மேலும் உங்கள் விருப்ப நேரம் {pd} {ps} குறிக்கப்பட்டுள்ளது — மாற்ற வேண்டுமெனில் தெரிவிக்கவும்.)",
+            }[l]
         return {
-            "en": f"Please confirm updated address: {line1}, Landmark: {lm}, Pincode: {pin}. Reply Yes to confirm.",
-            "hinglish": f"Kripya naya address confirm karein: {line1}, Landmark: {lm}, Pincode: {pin}. Haan likhkar confirm karein.",
-            "hi": f"कृपया नया पता पुष्टि करें: {line1}, लैंडमार्क: {lm}, पिनकोड: {pin}। पुष्टि के लिए 'हाँ' लिखें।",
-            "ta": f"புதிய முகவரியை உறுதிப்படுத்தவும்: {line1}, அடையாளம்: {lm}, பின்கோடு: {pin}. உறுதிப்படுத்த 'ஆம்' என பதிலளிக்கவும்.",
+            "en": f"Please confirm updated address: {line1}, Landmark: {lm}, Pincode: {pin}.{pref_note} Reply Yes to confirm.",
+            "hinglish": f"Kripya naya address confirm karein: {line1}, Landmark: {lm}, Pincode: {pin}.{pref_note} Haan likhkar confirm karein.",
+            "hi": f"कृपया नया पता पुष्टि करें: {line1}, लैंडमार्क: {lm}, पिनकोड: {pin}।{pref_note} पुष्टि के लिए 'हाँ' लिखें।",
+            "ta": f"புதிய முகவரியை உறுதிப்படுத்தவும்: {line1}, அடையாளம்: {lm}, பின்கோடு: {pin}.{pref_note} உறுதிப்படுத்த 'ஆம்' என பதிலளிக்கவும்.",
         }[l]
     if action_type == "prepaid":
         return {
@@ -260,3 +271,94 @@ def clarify_reply(
         return confirmation_prompt(l, pending_action, payload)
 
     return redirect_reply(l)
+
+
+def escalation_reply(lang: str) -> str:
+    """Polite handoff message when escalating a conversation to human ops."""
+    l = normalize_lang(lang)
+    return {
+        "en": "I'm connecting you with our operations team so a human agent can help you directly.",
+        "hinglish": "Main aapko hamari operations team se connect kar raha hoon taaki ek human agent aapki seedhe madad kar sake.",
+        "hi": "मैं आपको हमारी ऑप्स टीम से जोड़ रहा हूँ ताकि एक मानव एजेंट आपकी सीधे सहायता कर सके।",
+        "ta": "உங்களுக்கு நேரடியாக உதவ எங்கள் செயல்பாட்டுக் குழுவின் மனித முகவருடன் இணைக்கிறேன்.",
+    }[l]
+
+
+def _describe_outcome(lang: Lang, outcome: str | None, payload: dict | None) -> str:
+    data = payload or {}
+    if outcome == "reattempt" and data.get("date"):
+        slot = SLOT_LABELS[lang].get(str(data.get("slot", "")), str(data.get("slot", "")))
+        return f"{data['date']} ({slot})" if slot else str(data["date"])
+    if outcome == "address_update" and data.get("pincode"):
+        return {
+            "en": f"address update (Pincode {data['pincode']})",
+            "hinglish": f"address update (Pincode {data['pincode']})",
+            "hi": f"पता अपडेट (पिनकोड {data['pincode']})",
+            "ta": f"முகவரி புதுப்பிப்பு (பின்கோடு {data['pincode']})",
+        }[lang]
+    if outcome == "prepaid":
+        return {
+            "en": "prepaid payment switch",
+            "hinglish": "prepaid payment switch",
+            "hi": "प्रीपेड भुगतान बदलाव",
+            "ta": "ப்ரீபெய்ட் கட்டண மாற்றம்",
+        }[lang]
+    if outcome == "rto":
+        return {
+            "en": "return (RTO)",
+            "hinglish": "return (RTO)",
+            "hi": "रिटर्न (RTO)",
+            "ta": "ரிட்டர்ன் (RTO)",
+        }[lang]
+    return {
+        "en": "completed update",
+        "hinglish": "confirm kiya gaya update",
+        "hi": "पुष्टि किया गया अपडेट",
+        "ta": "உறுதிப்படுத்தப்பட்ட புதுப்பிப்பு",
+    }[lang]
+
+
+def resolved_recap_reply(
+    lang: str,
+    *,
+    outcome: str | None,
+    payload: dict | None,
+    brand: str,
+    awb: str,
+    cod_amount: int,
+) -> str:
+    """Politely recap the already-confirmed outcome when customer chats after resolution."""
+    l = normalize_lang(lang)
+    summary = _describe_outcome(l, outcome, payload)
+    return {
+        "en": f"Your {brand} order ({awb}, ₹{cod_amount} COD) is already confirmed for {summary}. No changes have been made. If you need to modify it, please let us know and we'll connect our ops team.",
+        "hinglish": f"Aapka {brand} order ({awb}, ₹{cod_amount} COD) pehle hi {summary} ke liye confirm ho chuka hai. Koi badlav nahi kiya gaya hai. Agar change karna hai toh batayein, hum ops team se connect kar denge.",
+        "hi": f"आपका {brand} ऑर्डर ({awb}, ₹{cod_amount} COD) पहले ही {summary} के लिए कन्फर्म हो चुका है। कोई बदलाव नहीं किया गया है। यदि बदलना हो तो बताएं, हम ऑप्स टीम से जोड़ देंगे।",
+        "ta": f"உங்கள் {brand} ஆர்டர் ({awb}, ₹{cod_amount} COD) ஏற்கனவே {summary} ஆக உறுதி செய்யப்பட்டுள்ளது. எந்த மாற்றமும் செய்யப்படவில்லை. மாற்ற வேண்டுமெனில் தெரிவிக்கவும்; எங்கள் குழுவை இணைக்கிறோம்.",
+    }[l]
+
+
+def post_resolution_change_escalation_reply(
+    lang: str,
+    *,
+    outcome: str | None,
+    payload: dict | None,
+    sunday_date: str | None = None,
+) -> str:
+    """Explain no auto-modification occurs after resolution and hand off to human ops."""
+    l = normalize_lang(lang)
+    summary = _describe_outcome(l, outcome, payload)
+    sun_note = ""
+    if sunday_date:
+        sun_note = {
+            "en": f" Also note that we do not deliver on Sundays ({sunday_date}).",
+            "hinglish": f" Saath hi dhyaan dein ki Sunday ({sunday_date}) ko delivery nahi hoti.",
+            "hi": f" साथ ही ध्यान दें कि रविवार ({sunday_date}) को डिलीवरी नहीं होती है।",
+            "ta": f" மேலும் ஞாயிறு ({sunday_date}) அன்று டெலிவரி இல்லை.",
+        }[l]
+    return {
+        "en": f"Your order is already confirmed for {summary}.{sun_note} To avoid double-booking, I haven't changed it automatically — I'm connecting you with our ops team to help update it.",
+        "hinglish": f"Aapka order pehle hi {summary} ke liye confirm hai.{sun_note} Double-booking se bachne ke liye maine isey automatically change nahi kiya hai — main aapko ops team se connect kar raha hoon.",
+        "hi": f"आपका ऑर्डर पहले ही {summary} के लिए कन्फर्म है।{sun_note} डबल-बुकिंग से बचने के लिए मैंने इसे अपने-आप नहीं बदला है — मैं आपको ऑप्स टीम से जोड़ रहा हूँ।",
+        "ta": f"உங்கள் ஆர்டர் ஏற்கனவே {summary} ஆக உறுதி செய்யப்பட்டுள்ளது.{sun_note} இரட்டைப் பதிவைத் தவிர்க்க தானாக மாற்றவில்லை — மாற்ற உதவ எங்கள் குழுவுடன் இணைக்கிறேன்.",
+    }[l]

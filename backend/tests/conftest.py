@@ -12,10 +12,14 @@ def _mock_llm_nlu(
     text: str,
     *,
     reason_code: str,
+    courier_remark: str | None = None,
     state: str,
     current_lang: LanguageCode,
     recent_history: list[str] | None = None,
     order_context: dict | None = None,
+    working_state: dict | None = None,
+    context_summary: str | None = None,
+    schedule_context: dict | None = None,
 ) -> NLUResult:
     """Deterministic NLU stub simulating LLM structured output for unit tests."""
     lowered = text.strip().lower()

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Clock, MessageSquare, UserCheck } from "lucide-react";
+import { ArrowUp, Bot, Clock, MessageSquare, UserCheck } from "lucide-react";
 import { formatLanguage, formatReason, formatState, formatTime } from "../formatters";
 import type { ShipmentDetail } from "../types";
 
@@ -93,15 +93,7 @@ export function ChatWorkspace({
         </div>
 
         <div className="flex items-center gap-2">
-          {!conversation ? (
-            <button
-              onClick={onStartChat}
-              disabled={busy}
-              className="rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50"
-            >
-              Start Chat
-            </button>
-          ) : (
+          {conversation && (
             <button
               onClick={onToggleOwner}
               disabled={busy}
@@ -130,15 +122,60 @@ export function ChatWorkspace({
         </div>
       </div>
 
+      {/* Escalation Banner */}
+      {conversation?.state === "needs_human" && (
+        <div className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-800">
+          Escalated to Human Ops
+          {conversation.escalation_reason
+            ? ` · Reason: ${conversation.escalation_reason.replace(/_/g, " ")}`
+            : ""}
+        </div>
+      )}
+
       {/* Chat Thread */}
       {!conversation ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <p className="text-sm font-medium text-neutral-700">No conversation started yet</p>
-          <p className="mt-1 text-xs text-neutral-400">
-            Click &ldquo;Start Chat&rdquo; above to initiate outreach in the customer&apos;s
-            preferred language.
-          </p>
-        </div>
+        <>
+          <div className="flex flex-1 flex-col items-center justify-center bg-neutral-50/40 px-6 py-10 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-200/80 bg-emerald-50 text-emerald-700">
+              <Bot className="h-6 w-6" />
+            </div>
+            <h2 className="mt-4 text-base font-semibold text-neutral-900">
+              Dellivery NDR Assistant
+            </h2>
+            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-neutral-500">
+              Ready to reach out regarding{" "}
+              <span className="font-medium text-neutral-700">{shipment.brand}</span> order{" "}
+              <span className="font-mono text-neutral-700">{shipment.awb}</span> (₹
+              {shipment.cod_amount} COD · {formatReason(ndr?.reason_code)}).
+            </p>
+            <button
+              onClick={onStartChat}
+              disabled={busy}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-neutral-900 px-5 py-2.5 text-xs font-medium text-white shadow-xs transition hover:bg-neutral-800 disabled:opacity-50"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              {busy ? "Starting…" : "Start Conversation"}
+            </button>
+          </div>
+
+          <div className="border-t border-neutral-200 bg-white px-5 py-3">
+            <div className="flex items-center gap-2 opacity-60">
+              <input
+                type="text"
+                disabled
+                placeholder="Start conversation to begin chatting…"
+                className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-xs text-neutral-400"
+              />
+              <button
+                disabled
+                aria-label="Send message"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-neutral-300 text-white"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </>
       ) : (
         <>
           <div className="flex-1 space-y-3 overflow-y-auto px-5 py-5">
